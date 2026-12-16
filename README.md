@@ -17,5 +17,6 @@ A full-stack Retrieval-Augmented Generation (RAG) application that allows users 
 
 1. **Clone the repository:**
    ```bash
-   git clone [https://github.com/YOUR_USERNAME/YOUR_REPO_NAME.git](https://github.com/YOUR_USERNAME/YOUR_REPO_NAME.git)
-   cd YOUR_REPO_NAME
+   git clone [https://github.com/Haricharanpampad/RAG-Basics.git](https://github.com/Haricharanpampad/RAG-Basics.git)
+   cd destination
+   

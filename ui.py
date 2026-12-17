@@ -1,58 +1,84 @@
-import streamlit as st
 import requests
+import streamlit as st
 
-# This matches the FastAPI service name and internal port in docker-compose.yml
-API_URL = "http://api:8000"
+API_URL = "http://127.0.0.1:8000"
 
-st.set_page_config(page_title="RAG PDF Chatbot", page_icon="📄")
-st.title("📄 RAG PDF Chatbot")
+st.set_page_config(page_title="RAG Retrieval Lab", page_icon="📄", layout="wide")
+st.title("RAG Document Assistant")
+st.caption("Ingest your PDFs, ask questions, and compare dense, BM25, and hybrid retrieval.")
 
-# --- Sidebar: File Upload ---
-with st.sidebar:
-    st.header("1. Upload Document")
-    uploaded_file = st.file_uploader("Choose a PDF file", type="pdf")
-    
-    if st.button("Process PDF"):
-        if uploaded_file is not None:
-            with st.spinner("Uploading and chunking..."):
-                # Send file to FastAPI
-                files = {"file": (uploaded_file.name, uploaded_file.getvalue(), "application/pdf")}
-                try:
-                    response = requests.post(f"{API_URL}/upload", files=files)
-                    if response.status_code == 200:
-                        st.success(response.json()["message"])
-                    else:
-                        st.error(f"API Error: {response.text}")
-                except Exception as e:
-                    st.error(f"Failed to connect to backend: {e}")
-        else:
-            st.warning("Please select a file first.")
+st.header("1. Document ingestion")
+st.info("Put your PDF files in the project's files/ folder, then process them here.")
+if st.button("Process / Refresh PDFs", type="primary"):
+    with st.spinner("Extracting, chunking, embedding and storing PDFs..."):
+        try:
+            response = requests.post(f"{API_URL}/ingest", timeout=600)
+            if response.ok:
+                data = response.json()
+                st.success(f"Processed {data['pdf_count']} PDFs and stored {data['total_chunks']} chunks.")
+                for filename, count in data.get("chunk_counts", {}).items():
+                    st.write(f"📄 {filename}: {count} chunks")
+            else:
+                st.error(response.text)
+        except requests.RequestException as exc:
+            st.error(f"Backend connection failed: {exc}")
 
-# --- Main Page: Chat Interface ---
-st.header("2. Ask Questions")
-question = st.text_input("What would you like to know about the document?")
+st.divider()
+st.header("2. Ask a question")
+question = st.text_input("Your question", placeholder="Ask something from your PDFs...")
+method_label = st.selectbox("Retrieval method", ["Hybrid (Dense + BM25)", "Dense only", "BM25 only"])
+method = {
+    "Hybrid (Dense + BM25)": "hybrid",
+    "Dense only": "dense",
+    "BM25 only": "bm25",
+}[method_label]
 
-if st.button("Ask"):
-    if question:
-        with st.spinner("Generating answer..."):
+if st.button("Ask question"):
+    if not question.strip():
+        st.warning("Enter a question first.")
+    else:
+        with st.spinner("Retrieving context and generating an answer..."):
             try:
-                # Send question to FastAPI
-                response = requests.post(f"{API_URL}/ask", json={"question": question})
-                
-                if response.status_code == 200:
+                response = requests.post(
+                    f"{API_URL}/ask", json={"question": question, "method": method}, timeout=300
+                )
+                if response.ok:
                     data = response.json()
-                    
-                    st.markdown("### Answer")
-                    st.write(data["answer"])
-                    
-                    # Optional expander to let users see the raw text chunks retrieved
-                    with st.expander("View Source Chunks"):
-                        for i, chunk in enumerate(data.get("sources", [])):
-                            st.markdown(f"**Chunk {i+1}:**")
+                    st.subheader("Answer")
+                    st.write(data.get("answer", "No answer returned."))
+                    with st.expander("Retrieved source chunks"):
+                        for i, chunk in enumerate(data.get("sources", []), 1):
+                            st.markdown(f"**Chunk {i}**")
                             st.info(chunk)
                 else:
-                    st.error(f"API Error: {response.text}")
-            except Exception as e:
-                st.error(f"Failed to connect to backend: {e}")
+                    st.error(response.text)
+            except requests.RequestException as exc:
+                st.error(f"Backend connection failed: {exc}")
+
+st.divider()
+st.header("3. Compare retrieval methods")
+st.caption("This compares the retrieved chunks only; it does not generate three separate answers.")
+if st.button("Compare Dense vs BM25 vs Hybrid"):
+    if not question.strip():
+        st.warning("Enter a question above first.")
     else:
-        st.warning("Please type a question.")
+        with st.spinner("Running all three retrieval methods..."):
+            try:
+                response = requests.post(
+                    f"{API_URL}/compare", json={"question": question}, timeout=300
+                )
+                if response.ok:
+                    results = response.json()
+                    tabs = st.tabs(["Dense", "BM25", "Hybrid"])
+                    for tab, key in zip(tabs, ["dense", "bm25", "hybrid"]):
+                        with tab:
+                            chunks = results.get(key, [])
+                            if not chunks:
+                                st.write("No chunks returned.")
+                            for i, item in enumerate(chunks, 1):
+                                st.markdown(f"**Rank {i} · {item['source']}**")
+                                st.info(item["text"])
+                else:
+                    st.error(response.text)
+            except requests.RequestException as exc:
+                st.error(f"Backend connection failed: {exc}")

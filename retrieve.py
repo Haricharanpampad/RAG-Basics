@@ -1,3 +1,38 @@
+import os
+import re
+from pathlib import Path
+
+import chromadb
+from chromadb.utils import embedding_functions
+import ollama
+from rank_bm25 import BM25Okapi
+
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = BASE_DIR / "chroma_db"
+COLLECTION_NAME = "pdf_collection"
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
+OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
+
+ollama_client = ollama.Client(host=OLLAMA_HOST)
+
+
+def tokenize(text: str) -> list[str]:
+    """Simple lowercase alphanumeric tokenizer for BM25."""
+    return re.findall(r"\w+", text.lower())
+
+
+def get_collection():
+    """Return the local persistent ChromaDB collection."""
+    DB_PATH.mkdir(parents=True, exist_ok=True)
+    client = chromadb.PersistentClient(path=str(DB_PATH))
+    ef = embedding_functions.SentenceTransformerEmbeddingFunction(
+        model_name="all-MiniLM-L6-v2"
+    )
+    return client.get_or_create_collection(
+        name=COLLECTION_NAME,
+        embedding_function=ef,
+    )
+
 
 def retrieve_documents(collection, question: str, method: str = "hybrid", top_k: int = 3):
     """Return ranked chunk records using dense, BM25, or hybrid retrieval."""
@@ -31,7 +66,7 @@ def retrieve_documents(collection, question: str, method: str = "hybrid", top_k:
     elif method == "bm25":
         ranked_ids = bm25_ids[:top_k]
     else:
-        # Reciprocal Rank Fusion: documents ranked highly by both methods rise to the top.
+        # Reciprocal Rank Fusion (RRF) combines dense and BM25 rankings.
         rrf_scores = {}
         rrf_k = 60
         for ranking in (dense_ids, bm25_ids):
